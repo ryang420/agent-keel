@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
+Session copy into another profile of the same tenant, on top of 0.6.0. No schema change.
+
+### Added
+- `POST /v1/profiles/{profile_id}/sessions/{session_id}/copy` copies a session into another existing profile of the
+  same tenant as a new session it owns: messages with their image blobs, the compaction summary and the cwd, with the
+  session id and caller-given rewrite pairs replaced in the copied text. Reasoning items, runs, the system prompt and
+  memory are not copied. No schema change.
+
 ## [0.6.0] - 2026-11-19
 
 Derived per-tenant service keys, on top of 0.5.1. No schema change.

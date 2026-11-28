@@ -34,6 +34,7 @@ Errors have one shape, with a machine-readable code:
 | `GET /v1/profiles/{profile_id}/sessions/{session_id}/boundary` | `{"last_message_id": …}`. |
 | `PATCH /v1/profiles/{profile_id}/sessions/{session_id}` | Rename or label: `{"title": "…"}`, `{"kind": "…"}` or both. Returns the session. |
 | `DELETE /v1/profiles/{profile_id}/sessions/{session_id}` | Delete a session: `{"deleted": true}`. |
+| `POST /v1/profiles/{profile_id}/sessions/{session_id}/copy` | Copy a session into another existing profile of the same tenant: `{"to_profile": "…", "session_id": "<new id>", "kind": "…"?, "rewrite": [["old", "new"], …]?}`. Returns 201 `{"session": …, "message_ids": {"<old id>": <new id>}}`; 409 `session_busy` while a run is in flight, 409 `session_exists` for a taken id. See [session copy](../design/2026-11-28-session-copy.md). |
 | `GET /v1/profiles/{profile_id}/memory` | The profile's active memory entries per target, with usage and each entry's source. |
 | `PATCH /v1/profiles/{profile_id}/memory/{entry_id}` | Replace an entry's text: `{"text": "…", "expected_version": n}`. Returns the entry. |
 | `DELETE /v1/profiles/{profile_id}/memory/{entry_id}?expected_version=n` | Remove an entry: `{"deleted": true}`. |
