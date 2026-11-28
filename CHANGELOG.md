@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
+Session copy into another profile of the same tenant, on top of 0.6.0. No schema change.
+
 ### Added
 - `POST /v1/profiles/{profile_id}/sessions/{session_id}/copy` copies a session into another existing profile of the
   same tenant as a new session it owns: messages with their image blobs, the compaction summary and the cwd, with the
