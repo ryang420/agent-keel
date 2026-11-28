@@ -12,9 +12,9 @@ from keel.models import (
     tool_call_from_dict, tool_call_to_dict,
 )
 from keel.store.base import (
-    TERMINAL, TERMINAL_EVENT, TITLE_RANK, WORKER_LOST_MESSAGE, Event, ImportResult, Profile,
-    ProfileIncarnationMismatch, ProfileTenantMismatch, Run, RunTransition, Session, SessionBusy, SessionNotFound,
-    SessionKindConflict, StoredMessage, TerminalEventType, TitleInUse,
+    TERMINAL, TERMINAL_EVENT, TITLE_RANK, WORKER_LOST_MESSAGE, CopyResult, Event, ImportResult, Profile,
+    ProfileIncarnationMismatch, ProfileTenantMismatch, Run, RunTransition, Session, SessionBusy, SessionExists,
+    SessionNotFound, SessionKindConflict, StoredMessage, TerminalEventType, TitleInUse,
     UniqueViolation, UnknownRun,
 )
 from keel.sandbox.base import SandboxPolicy
@@ -296,6 +296,106 @@ class SqlStore(FeedbackStoreMixin, HistoryStoreMixin, MemoryStoreMixin, LearnedS
                 ids.append(row["id"])
                 await self._index_message(profile_id, session_id, row["id"], message, at)
         return ImportResult("imported", profile is None, tuple(ids), title)
+
+    async def copy_session(self, *, from_profile: str, session_id: str, to_profile: str, new_session_id: str,
+                           tenant_id: int, kind: str | None = None,
+                           rewrite: Sequence[tuple[str, str]] = ()) -> CopyResult:
+        """Copy one conversation into another existing profile of the same tenant, as a new session it owns.
+
+        Copied: the title (freed with `(n)` when the target uses it), its source, times (`last_active_at` is now),
+        the kind (`kind` when given), the compaction summary, the terminal's cwd, and every message in order with its
+        active flag, text and image parts (each blob copied under a new id) and tool calls. Not copied: reasoning
+        items (opaque to all but the model that made them), runs, the frozen system prompt, tools and model (the
+        target's next run builds its own), memory and learning records.
+
+        Every occurrence of `session_id` in text parts, tool-call arguments, the summary and the cwd becomes
+        `new_session_id`, then each `rewrite` pair is applied in order, so paths the conversation used follow it.
+        Raises SessionNotFound, ProfileTenantMismatch (either profile missing or of another tenant), SessionBusy
+        (a run in flight) or SessionExists. One transaction: a failure writes nothing."""
+
+        def follow(value: str | None) -> str | None:
+            if value is None:
+                return None
+            value = value.replace(session_id, new_session_id)
+            for old, new in rewrite:
+                value = value.replace(old, new)
+            return value
+
+        async with self.db.transaction():
+            for profile_id in sorted({from_profile, to_profile}):
+                await self.lock_profile(profile_id)
+            await self.assert_profile_admitted(to_profile)
+            for profile_id in (from_profile, to_profile):
+                profile = await self.get_profile(profile_id)
+                if profile is None or profile.tenant_id != tenant_id:
+                    raise ProfileTenantMismatch(profile_id)
+            source = await self.db.fetchrow("SELECT * FROM sessions WHERE id = ? AND profile_id = ?",
+                                            session_id, from_profile)
+            if source is None:
+                raise SessionNotFound(session_id)
+            if await self.db.fetchrow(f"SELECT id FROM runs WHERE session_id = ? AND status IN {_IN_FLIGHT} LIMIT 1",
+                                      session_id) is not None:
+                raise SessionBusy(session_id)
+            if await self.db.fetchrow("SELECT id FROM sessions WHERE id = ?", new_session_id) is not None:
+                raise SessionExists(new_session_id)
+            title = await self._free_title(to_profile, source["title"])
+            await self.db.execute(
+                "INSERT INTO sessions (id, profile_id, title, title_source, created_at, last_active_at, message_count, "
+                "cwd, summary, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                new_session_id, to_profile, title, source["title_source"] if title is not None else None,
+                source["created_at"], self.clock(), source["message_count"], follow(source["cwd"]),
+                follow(source["summary"]), kind or source["kind"])
+            ids: dict[int, int] = {}
+            blobs: dict[str, str | None] = {}
+            for row in await self.db.fetch("SELECT * FROM messages WHERE session_id = ? ORDER BY id", session_id):
+                parts = []
+                for part in json.loads(row["parts"]):
+                    if part.get("type") == "text":
+                        part = {**part, "text": follow(part.get("text") or "")}
+                    elif part.get("blob_id"):
+                        old = part["blob_id"]
+                        if old not in blobs:
+                            blobs[old] = await self._copy_blob(old, from_profile, session_id, to_profile,
+                                                               new_session_id)
+                        part = ({**part, "blob_id": blobs[old]} if blobs[old] is not None
+                                else {"type": "text", "text": "[image not available]"})
+                    parts.append(part)
+                calls = [{**call, "arguments": follow(call.get("arguments") or "{}")}
+                         for call in json.loads(row["tool_calls"])]
+                copied = await self.db.fetchrow(
+                    "INSERT INTO messages (session_id, run_id, role, parts, tool_calls, tool_call_id, tool_name, "
+                    "reasoning, active, created_at) VALUES (?, NULL, ?, ?, ?, ?, ?, '[]', ?, ?) RETURNING id",
+                    new_session_id, row["role"], _j(parts), _j(calls), row["tool_call_id"], row["tool_name"],
+                    row["active"], row["created_at"])
+                ids[row["id"]] = copied["id"]
+                if row["role"] in ("user", "assistant"):
+                    message = Message(row["role"], tuple(part_from_dict(p) for p in parts),
+                                      tuple(tool_call_from_dict(c) for c in calls))
+                    await self._index_message(to_profile, new_session_id, copied["id"], message, row["created_at"])
+
+            def mapped(old_id: int | None) -> int | None:
+                """The copy of `old_id`, else of the last message before it (a marker between messages)."""
+                if old_id is None:
+                    return None
+                earlier = [old for old in ids if old <= old_id]
+                return ids[max(earlier)] if earlier else None
+
+            await self.db.execute(
+                "UPDATE sessions SET summary_head_id = ?, summary_tail_id = ?, pruned_id = ? WHERE id = ?",
+                mapped(source["summary_head_id"]), mapped(source["summary_tail_id"]), mapped(source["pruned_id"]),
+                new_session_id)
+            row = await self.db.fetchrow("SELECT * FROM sessions WHERE id = ?", new_session_id)
+        return CopyResult(_session(row), ids)
+
+    async def _copy_blob(self, blob_id: str, from_profile: str, session_id: str, to_profile: str,
+                         new_session_id: str) -> str | None:
+        """A copy of one of the source session's blobs under the target, or None when the source has no such blob."""
+        new_id = "blob_" + uuid.uuid4().hex
+        row = await self.db.fetchrow(
+            "INSERT INTO blobs (id, profile_id, session_id, media_type, data, created_at) "
+            "SELECT ?, ?, ?, media_type, data, created_at FROM blobs WHERE id = ? AND profile_id = ? AND session_id = ? "
+            "RETURNING id", new_id, to_profile, new_session_id, blob_id, from_profile, session_id)
+        return row["id"] if row else None
 
     async def _free_title(self, profile_id: str, title: str | None) -> str | None:
         """`title`, or `title (n)` for the first n from 2 the profile does not use (titles are unique per profile)."""

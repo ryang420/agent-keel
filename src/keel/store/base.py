@@ -37,6 +37,10 @@ class TitleInUse(StoreError):
     pass
 
 
+class SessionExists(StoreError):
+    """A session id that is already taken, under any profile."""
+
+
 class SessionKindConflict(StoreError):
     """The session already has a different kind; a kind is set once."""
 
@@ -334,6 +338,14 @@ class ImportResult:
     profile_created: bool
     message_ids: tuple[int, ...]
     title: str | None = None
+
+
+@dataclass(frozen=True)
+class CopyResult:
+    """What SqlStore.copy_session wrote: the new session and each source message id's new id."""
+
+    session: Session
+    message_ids: dict[int, int]
 
 
 @dataclass(frozen=True)

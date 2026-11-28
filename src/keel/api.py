@@ -26,8 +26,8 @@ from keel.sandbox.base import PolicyError, parse_policy, private_mount_conflict,
 from keel.sandbox.records import SandboxBusy
 from keel.store.base import (
     ACTIVE, TERMINAL, TERMINAL_EVENT, ProfileDeletionBusy, ProfileDeletionConflict, ProfileIncarnationMismatch,
-    ProfileTenantMismatch, MemorySource, ReviewNotRetryable, ReviewSourceGone, SessionBusy, SessionKindConflict,
-    SessionNotFound, TitleInUse,
+    ProfileTenantMismatch, MemorySource, ReviewNotRetryable, ReviewSourceGone, SessionBusy, SessionExists,
+    SessionKindConflict, SessionNotFound, TitleInUse,
 )
 from keel.store.reviews import REVIEW_STATUSES
 from keel.titles import sanitize_title
@@ -107,6 +107,31 @@ def _check_id(value: str, what: str) -> str:
     if not isinstance(value, str) or not _ID.fullmatch(value):
         raise ApiError(400, "invalid_input", f"{what} must be 1–128 letters, digits, '.', '_' or '-'.")
     return value
+
+
+_MAX_REWRITES = 8
+_MAX_REWRITE_CHARS = 1024
+# Refused in a rewrite: the pairs are applied inside JSON text (tool-call arguments), where these would need escaping.
+_REWRITE_UNSAFE = re.compile(r'["\\\x00-\x1f\x7f]')
+
+
+def _check_rewrite(value) -> list[tuple[str, str]]:
+    """A session copy's rewrite pairs: at most 8 [old, new] strings of 1–1,024 characters, none with a quote,
+    backslash or control character; or 400 invalid_input."""
+    if value is None:
+        return []
+    message = (f"rewrite must be a list of at most {_MAX_REWRITES} [old, new] pairs of 1–{_MAX_REWRITE_CHARS} "
+               "characters without quotes, backslashes or control characters.")
+    if not isinstance(value, list) or len(value) > _MAX_REWRITES:
+        raise ApiError(400, "invalid_input", message)
+    pairs = []
+    for pair in value:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(text, str) and 0 < len(text) <= _MAX_REWRITE_CHARS
+                           and not _REWRITE_UNSAFE.search(text) for text in pair)):
+            raise ApiError(400, "invalid_input", message)
+        pairs.append((pair[0], pair[1]))
+    return pairs
 
 
 async def _json_body(request: Request) -> dict:
@@ -776,6 +801,38 @@ def create_app(keel: Keel | None = None, lifespan=None) -> FastAPI:
         if not deleted:
             raise ApiError(404, "session_not_found", "No such session.")
         return {"deleted": True}
+
+    @app.post("/v1/profiles/{profile_id}/sessions/{session_id}/copy", status_code=201)
+    async def copy_session(request: Request, profile_id: str, session_id: str):
+        """Copy a session into another existing profile of the caller's tenant as a new session that profile owns.
+
+        Body: `to_profile`, the new `session_id`, an optional `kind` and optional `rewrite` pairs applied to the copied
+        text after the session id itself is replaced (SqlStore.copy_session says what is copied). Return 201 with the
+        new session and `message_ids` (source id → new id); 404 for a missing source session or a target profile that
+        is missing or another tenant's, 409 session_busy while the source has a run in flight and 409 session_exists
+        when the new id is taken.
+        """
+        await profile_or_404(request, profile_id)
+        _check_id(session_id, "session_id")
+        body = await _json_body(request)
+        to_profile = _check_id(body.get("to_profile"), "to_profile")
+        new_session_id = _check_id(body.get("session_id"), "session_id")
+        kind = _check_kind(body.get("kind"), "kind")
+        rewrite = _check_rewrite(body.get("rewrite"))
+        try:
+            result = await k(request).store.copy_session(
+                from_profile=profile_id, session_id=session_id, to_profile=to_profile,
+                new_session_id=new_session_id, tenant_id=request.state.tenant_id, kind=kind, rewrite=rewrite)
+        except SessionNotFound:
+            raise ApiError(404, "session_not_found", "No such session.")
+        except ProfileTenantMismatch:
+            raise ApiError(404, "profile_not_found", "No such profile.")
+        except SessionBusy:
+            raise ApiError(409, "session_busy", "Wait for the run in progress before copying the session.")
+        except SessionExists:
+            raise ApiError(409, "session_exists", "A session with that id already exists.")
+        return {"session": session_json(result.session),
+                "message_ids": {str(old): new for old, new in result.message_ids.items()}}
 
     def memory_limits(request: Request) -> dict[str, int]:
         executor = k(request).executor
