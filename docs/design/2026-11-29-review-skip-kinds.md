@@ -1,6 +1,6 @@
 # Session kinds the memory review skips
 
-Status: proposed for 0.8.0 (2026-11-29).
+Status: accepted for 0.8.0 (2026-11-29).
 
 ## Goal
 
