@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
+Session kinds the memory review skips, on top of 0.7.0. Schema migration 16 runs at start; it cannot be undone, so
+back up the database first.
+
+### Added
+- A profile's `memory_review_skip_kinds` lists session kinds the background memory review never reads, so the user
+  messages a consumer writes for its own background jobs are not saved as the person's preferences
+  (`docs/design/2026-11-29-review-skip-kinds.md`). Schema migration 16 adds the column; existing profiles skip
+  nothing.
+
 ## [0.7.0] - 2026-11-28
 
 Session copy into another profile of the same tenant, on top of 0.6.0. No schema change.

@@ -370,10 +370,17 @@ ALTER TABLE sessions ADD COLUMN kind TEXT;
 CREATE INDEX sessions_profile_kind_active ON sessions (profile_id, kind, last_active_at DESC, id)
 """
 
+# Session kinds the memory review skips (docs/design/2026-11-29-review-skip-kinds.md): a JSON list per profile, empty
+# on existing rows.
+_V16 = """
+ALTER TABLE profiles ADD COLUMN memory_review_skip_kinds TEXT NOT NULL DEFAULT '[]'
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _V1), Migration(2, _V2), Migration(3, _V3), Migration(4, _V4), Migration(5, _V5),
     Migration(6, _V6), Migration(7, _V7), Migration(8, _V8), Migration(9, _V9), Migration(10, _V10),
-    Migration(11, _V11), Migration(12, _V12), Migration(13, _V13), Migration(14, _V14), Migration(15, _V15))
+    Migration(11, _V11), Migration(12, _V12), Migration(13, _V13), Migration(14, _V14), Migration(15, _V15),
+    Migration(16, _V16))
 LATEST_VERSION = MIGRATIONS[-1].version
 
 

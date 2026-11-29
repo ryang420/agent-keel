@@ -58,7 +58,8 @@ Errors have one shape, with a machine-readable code:
   "soul": "You are a careful data assistant.",
   "skills": ["my-skill"],
   "memory": false,
-  "learning": false
+  "learning": false,
+  "memory_review_skip_kinds": []
 }
 ```
 
@@ -91,7 +92,15 @@ Errors have one shape, with a machine-readable code:
   Like `memory`, the tool is fixed per session until it compacts. `null`, or anything other than a boolean, is
   400 `invalid_input`.
 
-The response echoes `id`, `models`, `sandbox`, `soul`, `skills`, `memory`, `learning` and `updated_at`.
+- `memory_review_skip_kinds`: session kinds (see [Sessions and messages](#sessions-and-messages)) whose sessions the background memory
+  review never reads, for sessions whose user messages a consumer writes itself, such as background jobs. A completed
+  run in such a session is not marked for review, and saving the profile drops the unreviewed text and the queued or
+  failed reviews of its sessions of those kinds; a review already running finishes. The model in such a session still
+  sees memory and may still use the `memory` tool. Sessions without a kind are always reviewed. At most 16 distinct
+  kinds; omitted or `null` is the empty list, including on update; anything else is 400 `invalid_input`.
+
+The response echoes `id`, `models`, `sandbox`, `soul`, `skills`, `memory`, `learning`, `memory_review_skip_kinds`
+and `updated_at`.
 
 A replacement that changes the effective sandbox policy is refused with 409 `sandbox_busy` while the profile has a
 run queued, running or stopping, or sandbox work that has not been cleaned up yet; retry once it has finished.

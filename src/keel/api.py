@@ -85,6 +85,22 @@ def _check_kind(value, what: str) -> str | None:
     return value
 
 
+MAX_SKIP_KINDS = 16
+
+
+def _skip_kinds(value) -> tuple[str, ...]:
+    """A profile's memory_review_skip_kinds: () when absent, or 400 invalid_input."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or len(value) > MAX_SKIP_KINDS:
+        raise ApiError(400, "invalid_input", f"memory_review_skip_kinds must be a list of at most {MAX_SKIP_KINDS} "
+                                             "session kinds.")
+    kinds = tuple(_check_kind(kind, "Each memory_review_skip_kinds entry") for kind in value)
+    if None in kinds or len(set(kinds)) != len(kinds):
+        raise ApiError(400, "invalid_input", "memory_review_skip_kinds must list distinct session kinds.")
+    return kinds
+
+
 def _session_cursor(session) -> str:
     """The opaque list cursor after `session`: its (last_active_at, id)."""
     raw = json.dumps([session.last_active_at, session.id]).encode()
@@ -402,8 +418,8 @@ def create_app(keel: Keel | None = None, lifespan=None) -> FastAPI:
 
     @app.put("/v1/profiles/{profile_id}")
     async def put_profile(request: Request, profile_id: str):
-        """Create or replace a profile's models, sandbox policy, persona, memory and learning flags and enabled
-        skills.
+        """Create or replace a profile's models, sandbox policy, persona, memory and learning flags, the session
+        kinds its memory review skips, and enabled skills.
 
         Omitted fields reset to empty values, and an omitted memory or learning flag is false. Validate the body and
         sandbox policy before saving, returning 400 invalid_input on invalid configuration and the saved profile on
@@ -439,6 +455,7 @@ def create_app(keel: Keel | None = None, lifespan=None) -> FastAPI:
             raise ApiError(400, "invalid_input", "learning must be a boolean.")
         if learning and not memory:
             raise ApiError(400, "invalid_input", "learning requires memory.")
+        skip_kinds = _skip_kinds(body.get("memory_review_skip_kinds"))
         if not all(isinstance(m, dict) and m.get("provider") and m.get("model") for m in models):
             raise ApiError(400, "invalid_input", "models must be a list of {'provider', 'model'}.")
         store = k(request).store
@@ -478,12 +495,12 @@ def create_app(keel: Keel | None = None, lifespan=None) -> FastAPI:
                     profile = await store.upsert_profile(
                         profile_id, models=[{"provider": m["provider"], "model": m["model"]} for m in models],
                         sandbox=sandbox, soul=soul, skills=skills, memory=memory,
-                        learning=learning, tenant_id=request.state.tenant_id)
+                        learning=learning, tenant_id=request.state.tenant_id, memory_review_skip_kinds=skip_kinds)
                 except ProfileTenantMismatch:
                     raise ApiError(404, "profile_not_found", "No such profile.")
         return {"id": profile.id, "models": profile.models, "sandbox": profile.sandbox, "soul": profile.soul,
                 "skills": profile.skills, "memory": profile.memory, "learning": profile.learning,
-                "updated_at": profile.updated_at}
+                "memory_review_skip_kinds": list(profile.memory_review_skip_kinds), "updated_at": profile.updated_at}
 
     async def start_command_run(request: Request, profile_id: str, body: dict):
         """Queue a command run: one command in the profile's sandbox, without a model. Tenant, session, capacity and
