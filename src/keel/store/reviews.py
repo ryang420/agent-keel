@@ -18,6 +18,10 @@ USAGE_KEPT = 20
 REVIEW_STATUSES = ("pending", "running", "done", "failed", "discarded")
 _OPEN = "('pending', 'running', 'failed')"
 _ERROR_CHARS = 500
+# The kinds a profile's review skips (docs/design/2026-11-29-review-skip-kinds.md), as a subquery over profile `p`.
+_SKIP_KINDS = "(SELECT jsonb_array_elements_text(p.memory_review_skip_kinds::jsonb))"
+# A review state `r` whose session is of a skipped kind.
+_SKIPPED = f"EXISTS (SELECT 1 FROM sessions sk WHERE sk.id = r.session_id AND sk.kind IN {_SKIP_KINDS})"
 
 
 def _job(row: dict) -> ReviewJob:
@@ -42,7 +46,7 @@ class ReviewStoreMixin:
     async def _mark_review_dirty(self, run_row: dict) -> None:
         """Inside finish_run's transaction: a completed run extends its session's unreviewed range. A session seen
         for the first time starts at this run's first message, so the older archive is never reviewed. Only a
-        memory-enabled profile with an incarnation is marked."""
+        memory-enabled profile with an incarnation is marked, and never a session of a kind the profile skips."""
         now = await self.coordination_now()
         await self.db.execute(
             "INSERT INTO memory_reviews (profile_id, session_id, generation, profile_incarnation, reviewed_through, "
@@ -52,7 +56,7 @@ class ReviewStoreMixin:
             "(SELECT MIN(id) FILTER (WHERE run_id = ?) AS first, MAX(id) AS last FROM messages "
             "WHERE session_id = ?) b "
             "WHERE s.id = ? AND s.profile_id = ? AND p.memory = 1 AND p.incarnation IS NOT NULL "
-            "AND b.first IS NOT NULL "
+            f"AND b.first IS NOT NULL AND COALESCE(s.kind, '') NOT IN {_SKIP_KINDS} "
             "ON CONFLICT (profile_id, session_id) DO UPDATE SET "
             "dirty_through = GREATEST(memory_reviews.dirty_through, excluded.dirty_through), "
             "pending_turns = memory_reviews.pending_turns + 1, "
@@ -65,6 +69,17 @@ class ReviewStoreMixin:
         for table in ("memory_review_jobs", "memory_reviews"):
             await self.db.execute(f"DELETE FROM {table} WHERE profile_id = ? AND session_id = ?",
                                   profile_id, session_id)
+
+    async def _forget_skipped_reviews(self, profile_id: str) -> None:
+        """Inside a profile update: drop the unreviewed ranges and the queued or failed jobs of the sessions whose kind
+        the profile now skips. A running job finishes on the range it already read."""
+        sessions = (f"SELECT s.id FROM sessions s JOIN profiles p ON p.id = s.profile_id "
+                    f"WHERE s.profile_id = ? AND s.kind IN {_SKIP_KINDS}")
+        await self.db.execute(f"DELETE FROM memory_reviews WHERE profile_id = ? AND session_id IN ({sessions})",
+                              profile_id, profile_id)
+        await self.db.execute(
+            f"DELETE FROM memory_review_jobs WHERE profile_id = ? AND status IN ('pending', 'failed') "
+            f"AND session_id IN ({sessions})", profile_id, profile_id)
 
     async def _restart_reviews(self, profile_id: str) -> None:
         """Memory was just turned on: forget unreviewed ranges and queued or failed jobs from before, so review
@@ -120,6 +135,7 @@ class ReviewStoreMixin:
             "SELECT r.profile_id, r.session_id FROM memory_reviews r JOIN profiles p ON p.id = r.profile_id "
             "WHERE p.memory = 1 AND p.incarnation = r.profile_incarnation AND r.dirty_through > r.queued_through "
             "AND (r.pending_turns >= ? OR r.last_completed_at <= ? OR r.first_dirty_at <= ?) "
+            f"AND NOT {_SKIPPED} "
             "AND NOT EXISTS (SELECT 1 FROM memory_review_jobs j WHERE j.profile_id = r.profile_id "
             f"AND j.session_id = r.session_id AND j.status IN {_OPEN}) "
             "AND NOT EXISTS (SELECT 1 FROM profile_deletions d WHERE d.profile_id = r.profile_id) "
@@ -139,6 +155,7 @@ class ReviewStoreMixin:
                 "SELECT r.* FROM memory_reviews r JOIN profiles p ON p.id = r.profile_id "
                 "WHERE r.profile_id = ? AND r.session_id = ? AND p.memory = 1 "
                 "AND p.incarnation = r.profile_incarnation AND r.dirty_through > r.queued_through "
+                f"AND NOT {_SKIPPED} "
                 "AND NOT EXISTS (SELECT 1 FROM profile_deletions d WHERE d.profile_id = r.profile_id) "
                 "FOR UPDATE OF r", profile_id, session_id)
             if state is None:

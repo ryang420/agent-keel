@@ -97,6 +97,7 @@ class Profile:
     tenant_id: int | None = None
     incarnation: str | None = None
     learning: bool = False
+    memory_review_skip_kinds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
