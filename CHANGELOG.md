@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-29
+
+A stricter memory review prompt, on top of 0.8.0. No schema change.
+
 ### Changed
 - The background memory review's prompt keeps more out of memory: a job's step-by-step instructions, paths and skill
   names even when they arrive in a user message, values that change over time and the result of one task; a rule for
