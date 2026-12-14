@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+Name servers for a sandbox, on top of 0.8.1. No schema change.
+
 ### Added
 - A sandbox policy's `dns` lists up to three name servers the sandbox asks in place of Docker's embedded resolver,
   which does not answer inside a gVisor (`runsc`) sandbox on a user-defined network. keel writes one resolver file
