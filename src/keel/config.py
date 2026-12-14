@@ -211,6 +211,7 @@ class Settings:
     sandbox_idle_seconds: float = 1800.0
     sandbox_reap_seconds: float = 5.0
     sandbox_mount_root: str | None = None
+    sandbox_resolver_dir: str | None = None
     docker: str = "docker"
     deployment: str = "keel"
     openai_api_key: str | None = field(default=None, repr=False)
@@ -251,6 +252,11 @@ class Settings:
             raise ValueError("KEEL_SANDBOX_MOUNT_ROOT must be an absolute path")
         if mount_root is not None:
             mount_root = posixpath.normpath(mount_root)
+        resolver_dir = (env.get("KEEL_SANDBOX_RESOLVER_DIR") or "").strip() or None
+        if resolver_dir is not None and not resolver_dir.startswith("/"):
+            raise ValueError("KEEL_SANDBOX_RESOLVER_DIR must be an absolute path")
+        if resolver_dir is not None:
+            resolver_dir = posixpath.normpath(resolver_dir)
         deployment = (env.get("KEEL_DEPLOYMENT") or "keel").strip()
         if not _DEPLOYMENT.fullmatch(deployment):
             raise ValueError("KEEL_DEPLOYMENT must be 1-40 lowercase letters, digits or '-'")
@@ -289,6 +295,7 @@ class Settings:
             sandbox_reap_seconds=_positive_float(env, "KEEL_SANDBOX_REAP_SECONDS", 5.0,
                                                  maximum=_MAX_SANDBOX_REAP_SECONDS),
             sandbox_mount_root=mount_root,
+            sandbox_resolver_dir=resolver_dir,
             docker=(env.get("KEEL_DOCKER") or "").strip() or "docker",
             deployment=deployment,
             openai_api_key=(env.get("KEEL_OPENAI_API_KEY") or env.get("OPENAI_API_KEY") or "").strip() or None,

@@ -58,7 +58,8 @@ async def build(settings: Settings, *, providers: ProviderRegistry | None = None
     if settings.sandbox == "docker":
         backend = DockerSandbox(docker=settings.docker, deployment=settings.deployment,
                                 mount_root=settings.sandbox_mount_root,
-                                reap_seconds=settings.sandbox_reap_seconds)
+                                reap_seconds=settings.sandbox_reap_seconds,
+                                resolver_dir=settings.sandbox_resolver_dir)
         # One coordinator per instance, shared by the executor and the workers. Its leases (usage and lifecycle
         # operations) use the same KEEL_LEASE_SECONDS as the run claims; terminal transitions notify the shared bus.
         coordinator = SandboxCoordinator(
@@ -86,7 +87,7 @@ async def build(settings: Settings, *, providers: ProviderRegistry | None = None
                       review_workers=settings.memory_review_workers)
     keel = Keel(store=store, bus=bus, providers=registry, executor=executor, credentials=settings.credentials,
                 service_secret=settings.service_secret, max_running=settings.max_running, sandbox_mount_root=settings.sandbox_mount_root,
-                background=background, coordinator=coordinator,
+                sandbox_resolver_dir=settings.sandbox_resolver_dir, background=background, coordinator=coordinator,
                 command_timeout_max_s=settings.command_timeout_max_s)
     return keel, pool, closables, coordinator
 

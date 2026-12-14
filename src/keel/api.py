@@ -56,6 +56,7 @@ class Keel:
     credentials: tuple
     max_running: int
     sandbox_mount_root: str | None = None
+    sandbox_resolver_dir: str | None = None
     background: object = None
     coordinator: object = None
     command_timeout_max_s: int = 3600
@@ -444,9 +445,12 @@ def create_app(keel: Keel | None = None, lifespan=None) -> FastAPI:
         mount_root = profile_mount_root(k(request).sandbox_mount_root, profile_id)
         if sandbox:
             try:
-                parse_policy(sandbox, mount_root)
+                requested = parse_policy(sandbox, mount_root)
             except PolicyError as exc:
                 raise ApiError(400, "invalid_input", str(exc))
+            if requested.dns and k(request).sandbox_resolver_dir is None:
+                raise ApiError(400, "invalid_input",
+                               "sandbox.dns requires a deployment-configured resolver directory.")
         if not isinstance(soul, str):
             raise ApiError(400, "invalid_input", "soul must be a string.")
         if not isinstance(memory, bool):

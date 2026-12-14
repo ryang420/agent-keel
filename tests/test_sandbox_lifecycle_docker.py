@@ -333,6 +333,27 @@ async def test_mounted_data_survives_recovery_and_the_writable_layer_does_not(si
     assert deployment_containers(backend.deployment) == [changed.binding.container_id]
 
 
+async def test_a_policy_with_dns_gets_a_read_only_resolver_file_and_can_drop_it_again(single, backend, tmp_path):
+    store, _ = single
+    resolvers = tmp_path / "resolvers"
+    resolvers.mkdir()
+    backend.resolver_dir = str(resolvers)
+    coordinator = await opened(store, backend)
+    await seed(store, "p1", user="1000:1000", dns=["192.0.2.53", "192.0.2.54"])
+    first, bound = await claim_and_prepare(coordinator, store, "s1")
+    out = (await run(coordinator, bound, "cat /etc/resolv.conf; echo x >> /etc/resolv.conf || echo refused")).output
+    assert out.splitlines()[:3] == ["nameserver 192.0.2.53", "nameserver 192.0.2.54", "options timeout:2 attempts:2"]
+    assert "refused" in out
+    await finish(coordinator, store, first)
+
+    await seed(store, "p1", user="1000:1000")   # without dns the next generation has Docker's own file again
+    await coordinator.reconcile_once()
+    second, plain = await claim_and_prepare(coordinator, store, "s2")
+    assert plain.binding.container_id != bound.binding.container_id
+    assert "192.0.2.53" not in (await run(coordinator, plain, "cat /etc/resolv.conf")).output
+    await finish(coordinator, store, second)
+
+
 async def test_a_container_removed_during_a_run_fails_the_use_instead_of_recreating(single, backend):
     store, _ = single
     coordinator = await opened(store, backend)

@@ -384,6 +384,7 @@ sequenceDiagram
 | `user` | 以 `uid[:gid]` 身份运行。 |
 | `cpus`、`memory_mb`、`pids_limit` | 资源限制。 |
 | `skills_path` | 容器内存放 skills 的目录。 |
+| `dns` | 最多三个域名服务器地址，沙箱直接向它们查询，不使用 Docker 内置解析器（在自定义网络上使用 `runsc` 时需要）。需要设置 `KEEL_SANDBOX_RESOLVER_DIR`。 |
 
 ### 每个 profile 一个容器
 

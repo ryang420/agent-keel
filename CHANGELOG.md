@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A sandbox policy's `dns` lists up to three name servers the sandbox asks in place of Docker's embedded resolver,
+  which does not answer inside a gVisor (`runsc`) sandbox on a user-defined network. keel writes one resolver file
+  per distinct list under the new `KEEL_SANDBOX_RESOLVER_DIR` and mounts it read-only over `/etc/resolv.conf`.
+  `dns` is not a mount, so it can be set on a profile whose mounts are already fixed. A policy without it keeps its
+  digest, so upgrading replaces no sandbox.
+
 ## [0.8.1] - 2026-11-29
 
 A stricter memory review prompt, on top of 0.8.0. No schema change.

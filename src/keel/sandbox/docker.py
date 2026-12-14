@@ -27,7 +27,8 @@ import time
 from typing import Awaitable, Callable
 
 from keel.sandbox.base import (
-    TIMEOUT_EXIT_CODE, ExecResult, PolicyError, SandboxError, SandboxPolicy, collect, profile_mount_root,
+    RESOLV_CONF, TIMEOUT_EXIT_CODE, ExecResult, PolicyError, SandboxError, SandboxPolicy, collect, profile_mount_root,
+    resolver_text,
     validate_mount_sources,
 )
 from keel.sandbox.records import (
@@ -238,18 +239,44 @@ def _env_file(env):
 class DockerSandbox:
     def __init__(self, *, docker: str = "docker", deployment: str = "keel",
                  kill_grace_s: float = 3.0, mount_root: str | None = None,
-                 reap_seconds: float = 5.0, receipt_timeout_s: float | None = None) -> None:
+                 reap_seconds: float = 5.0, receipt_timeout_s: float | None = None,
+                 resolver_dir: str | None = None) -> None:
         self.docker = docker
         self.deployment = deployment
         self.kill_grace_s = kill_grace_s
         self.reap_seconds = reap_seconds
         self.receipt_timeout_s = receipt_timeout_s
         self.mount_root = mount_root
+        self.resolver_dir = resolver_dir
         self._architecture: str | None = None  # the daemon's normalized architecture; its ID is never cached
         self._identity_lock = asyncio.Lock()
 
     def container_name(self, profile_id: str) -> str:
         return "keel-sbx-" + hashlib.sha256(f"{self.deployment}\0{profile_id}".encode()).hexdigest()[:12]
+
+    def _resolver_file(self, dns: tuple[str, ...]) -> str:
+        """The host file a policy's `dns` is mounted from: one per distinct server list, shared by every sandbox
+        that names it, written once and never changed (its name is a digest of its text)."""
+        if self.resolver_dir is None:
+            raise SandboxError("sandbox.dns needs a deployment-configured resolver directory.")
+        text = resolver_text(dns)
+        directory = os.path.realpath(self.resolver_dir)
+        path = os.path.join(directory, hashlib.sha256(text.encode()).hexdigest()[:16] + ".conf")
+        try:
+            with open(path, encoding="utf-8") as handle:
+                if handle.read() == text:
+                    return path
+        except OSError:
+            pass
+        try:
+            descriptor, scratch = tempfile.mkstemp(dir=directory, prefix=".resolver-")
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.chmod(scratch, 0o644)  # the sandbox user reads it through the mount
+            os.replace(scratch, path)
+        except OSError as exc:
+            raise SandboxError(f"The sandbox resolver file could not be written: {type(exc).__name__}.") from exc
+        return path
 
     def _hardening_args(self, policy: SandboxPolicy, env_file: str | None) -> list[str]:
         # Hardening mirrors the Hermes docker backend: no capabilities beyond file ownership and access, no
@@ -271,6 +298,10 @@ class DockerSandbox:
         for mount in policy.mounts:
             args += ["--mount", f"type=bind,source={os.path.realpath(mount.source)},target={mount.target}"
                      + (",readonly" if mount.read_only else "")]
+        if policy.dns:
+            # Not `--dns`: on a user-defined network Docker still writes its embedded resolver into the container
+            # (and only forwards to these servers), and that resolver does not answer inside a gVisor sandbox.
+            args += ["--mount", f"type=bind,source={self._resolver_file(policy.dns)},target={RESOLV_CONF},readonly"]
         if policy.env and env_file:
             args += ["--env-file", env_file]  # the values are in the file, never on the command line
         return args
