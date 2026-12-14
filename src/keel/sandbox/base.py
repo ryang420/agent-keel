@@ -6,6 +6,7 @@ import asyncio
 import base64
 from dataclasses import asdict, dataclass
 import hashlib
+import ipaddress
 import json
 import logging
 import math
@@ -27,7 +28,10 @@ MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 DRAIN_S = 1.0  # how long output is read after the process has exited
 logger = logging.getLogger(__name__)
 _TOP_KEYS = {"image", "workdir", "runtime", "network", "mounts", "env", "user", "cpus", "memory_mb",
-             "pids_limit", "skills_path"}
+             "pids_limit", "skills_path", "dns"}
+#: The file a policy's `dns` replaces, by a read-only mount of a keel-written resolver file.
+RESOLV_CONF = "/etc/resolv.conf"
+MAX_DNS_SERVERS = 3  # what a resolver reads from resolv.conf
 _MOUNT_KEYS = {"source", "target", "read_only"}
 _IMAGE = re.compile(r"^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -62,9 +66,36 @@ class SandboxPolicy:
     memory_mb: int | None = None
     pids_limit: int | None = None
     skills_path: str | None = None
+    dns: tuple[str, ...] = ()
 
     def digest(self) -> str:
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()[:16]
+        data = asdict(self)
+        if not self.dns:
+            del data["dns"]  # a policy without it keeps the digest it had before the setting existed
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def resolver_text(dns: tuple[str, ...]) -> str:
+    """The resolv.conf a sandbox with `dns` reads."""
+    return "".join(f"nameserver {server}\n" for server in dns) + "options timeout:2 attempts:2\n"
+
+
+def _dns(value) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_DNS_SERVERS:
+        raise PolicyError(f"sandbox.dns must be a list of 1 to {MAX_DNS_SERVERS} IP addresses.")
+    servers = []
+    for item in value:
+        try:
+            if not isinstance(item, str):
+                raise ValueError(item)
+            servers.append(str(ipaddress.ip_address(item)))
+        except ValueError:
+            raise PolicyError("sandbox.dns entries must be IP addresses.") from None
+    if len(set(servers)) != len(servers):
+        raise PolicyError("sandbox.dns entries must not repeat.")
+    return tuple(servers)
 
 
 def _path(value, what: str, *, mount: bool = False) -> str:
@@ -156,6 +187,9 @@ def parse_policy(data: dict, mount_root: str | None = None) -> SandboxPolicy:
         target = _path(raw.get("target"), "sandbox.mounts[].target", mount=True)
         mounts.append(Mount(source, target, bool(raw.get("read_only", False))))
     validate_mount_sources(tuple(mounts), mount_root)
+    dns = _dns(data.get("dns"))
+    if dns and any(_paths_overlap(mount.target, RESOLV_CONF) for mount in mounts):
+        raise PolicyError(f"sandbox.dns and a mount over {RESOLV_CONF} cannot be combined.")
     env = data.get("env") or {}
     if not env_is_valid(env):
         raise PolicyError("sandbox.env must map variable names to strings without line breaks or NUL.")
@@ -169,6 +203,7 @@ def parse_policy(data: dict, mount_root: str | None = None) -> SandboxPolicy:
         cpus=_positive(data, "cpus", float), memory_mb=_positive(data, "memory_mb", int),
         pids_limit=_positive(data, "pids_limit", int),
         skills_path=None if skills_path is None else _path(skills_path, "sandbox.skills_path"),
+        dns=dns,
     )
 
 

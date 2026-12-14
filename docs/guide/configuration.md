@@ -45,6 +45,7 @@ service key are required; an invalid value stops the service at start with a mes
 | `KEEL_SANDBOX_IDLE_SECONDS` | `1800` | A published sandbox generation idle this long is removed by exact container ID (passes run about once a minute over 100 profile records each, so removal can lag by about two minutes per 200 records). |
 | `KEEL_SANDBOX_REAP_SECONDS` | `5` | Maximum time to prove sandbox process descendants have exited after the termination grace period; an unproven cleanup leaves the generation blocked for recovery. Must be above 0 and at most 86400 (the supervisor's one-day bound). |
 | `KEEL_SANDBOX_MOUNT_ROOT` | unset | Deployment-owned host directory for profile bind mounts. A profile may mount only paths under `<root>/<sha256(profile_id)>`; the operator must create and protect that directory. Without this setting, bind mounts are refused. |
+| `KEEL_SANDBOX_RESOLVER_DIR` | unset | A host directory keel can write, at the same absolute path for keel and the Docker daemon, outside `KEEL_SANDBOX_MOUNT_ROOT`. keel keeps one resolver file there per distinct `sandbox.dns` list and mounts it read-only into those sandboxes. Without this setting a policy with `dns` is refused. |
 | `KEEL_DOCKER` | `docker` | The docker CLI to run. |
 | `KEEL_DEPLOYMENT` | `keel` | A label (1-40 lowercase letters, digits or `-`, starting with a letter or digit) put on this deployment's containers. Sandbox records and reconciliation are scoped to it, so it must be unique per deployment that shares a Docker daemon. |
 

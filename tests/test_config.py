@@ -56,6 +56,10 @@ def test_sandbox_settings_have_defaults_and_validation():
 
 def test_mount_root_is_normalised_and_blank_values_fall_back():
     assert Settings.from_env({**BASE, "KEEL_SANDBOX_MOUNT_ROOT": "/srv//data/../data/"}).sandbox_mount_root == "/srv/data"
+    assert Settings.from_env(BASE).sandbox_resolver_dir is None
+    assert Settings.from_env({**BASE, "KEEL_SANDBOX_RESOLVER_DIR": "/srv//resolv/"}).sandbox_resolver_dir == "/srv/resolv"
+    with pytest.raises(ValueError, match="RESOLVER_DIR"):
+        Settings.from_env({**BASE, "KEEL_SANDBOX_RESOLVER_DIR": "rel"})
     blank = Settings.from_env({**BASE, "KEEL_SANDBOX_MOUNT_ROOT": "  ", "KEEL_DOCKER": "  "})
     assert blank.sandbox_mount_root is None and blank.docker == "docker"
 

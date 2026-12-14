@@ -412,6 +412,7 @@ any other key is a `400 invalid_input`.
 | `user` | `uid[:gid]` to run as. |
 | `cpus`, `memory_mb`, `pids_limit` | Resource limits. |
 | `skills_path` | A directory in the container that holds skills. |
+| `dns` | Up to three name servers the sandbox asks in place of Docker's own resolver (needed with `runsc` on a user-defined network). Requires `KEEL_SANDBOX_RESOLVER_DIR`. |
 
 ### One container per profile
 

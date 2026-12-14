@@ -42,6 +42,24 @@ def test_bad_policies_are_refused(data, message):
         parse_policy(data)
 
 
+def test_dns_is_a_short_list_of_ip_addresses_and_leaves_other_digests_alone():
+    plain = parse_policy({"image": "img", "workdir": "/w"})
+    assert plain.dns == () and plain.digest() == "f286a70b71d6c771"  # the digest from before the setting existed
+    policy = parse_policy({"image": "img", "workdir": "/w", "dns": ["10.0.0.2", "fd00::2"]})
+    assert policy.dns == ("10.0.0.2", "fd00::2")
+    assert policy.digest() not in (plain.digest(),
+                                   parse_policy({"image": "img", "workdir": "/w", "dns": ["10.0.0.3"]}).digest())
+    assert base.resolver_text(policy.dns) == "nameserver 10.0.0.2\nnameserver fd00::2\noptions timeout:2 attempts:2\n"
+    for bad in ([], "10.0.0.2", ["dns.example"], [53], ["10.0.0.2", "10.0.0.2"], ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"],
+                ["10.0.0.2\nnameserver 1.1.1.1"]):
+        with pytest.raises(PolicyError, match="dns"):
+            parse_policy({"image": "img", "workdir": "/w", "dns": bad})
+    for target in ("/etc/resolv.conf", "/etc"):
+        with pytest.raises(PolicyError, match="resolv.conf"):
+            parse_policy({"image": "img", "workdir": "/w", "dns": ["10.0.0.2"],
+                          "mounts": [{"source": "/srv/x", "target": target}]}, "/srv")
+
+
 def test_mount_sources_can_be_confined_to_a_root():
     parse_policy({"image": "i", "workdir": "/w", "mounts": [{"source": "/srv/x", "target": "/x"}]}, "/srv")
     with pytest.raises(PolicyError, match="under /srv"):

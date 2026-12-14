@@ -40,12 +40,28 @@ Only these keys are accepted; any other key is refused. `image` and `workdir` ar
 | `cpus` | Finite number above 0. |
 | `memory_mb`, `pids_limit` | Whole numbers of at least 1. |
 | `skills_path` | Absolute path inside the container where skills live (see below). |
+| `dns` | List of 1 to 3 IP addresses: the name servers the sandbox uses in place of Docker's own resolver. Requires `KEEL_SANDBOX_RESOLVER_DIR`. |
 
 Bind mounts require `KEEL_SANDBOX_MOUNT_ROOT`. Each profile's sources must be under a dedicated directory whose
 name is the SHA-256 hex digest of the keel profile ID, directly under that root. For example, an operator can
 compute the directory with `python3 -c 'import hashlib; print(hashlib.sha256(b"p1").hexdigest())'`, create it, and
 give only that profile's sandbox access to it. No profile can mount the common root or another profile's directory.
 Sources within one policy cannot overlap each other, including a directory and its descendant.
+
+### Name servers and gVisor
+
+On a user-defined Docker network a container resolves names through Docker's embedded resolver (`127.0.0.11`).
+That resolver does not answer inside a gVisor (`runsc`) sandbox, so every lookup times out there while connections
+by address work. Set `dns` to the name servers the sandbox should ask directly:
+
+```json
+{"runtime": "runsc", "network": "agents", "dns": ["10.0.0.2"]}
+```
+
+keel writes a resolver file for that list under `KEEL_SANDBOX_RESOLVER_DIR` and mounts it read-only over
+`/etc/resolv.conf`. Names of other containers on the network no longer resolve in that sandbox; pass such a
+service's address in `env`. `dns` can be set or changed on a profile that already has mounts, and a policy may not
+combine it with its own mount over `/etc/resolv.conf`.
 
 ## Image requirements
 

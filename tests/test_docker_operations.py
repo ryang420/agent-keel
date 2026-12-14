@@ -327,6 +327,35 @@ async def test_create_generation_creates_by_identity_and_never_starts(backend):
     assert secret not in create and not any(value == f"TOKEN={secret}" for value in create)
 
 
+async def test_create_generation_mounts_a_resolver_file_for_a_policy_with_dns(tmp_path):
+    resolvers = tmp_path / "resolvers"
+    resolvers.mkdir()
+    instance = DockerSandbox(deployment=DEPLOYMENT, receipt_timeout_s=0, mount_root=str(tmp_path),
+                             resolver_dir=str(resolvers))
+    pin_identity(instance, DAEMON)
+    fake = attach(instance, _create_handler(exact_id()))
+    selected = policy(network="net", runtime="runsc", dns=["10.0.0.2", "10.0.0.3"])
+
+    outcome = await instance.create_generation(make_attempt("create"), selected)
+
+    assert outcome.state == "succeeded"
+    create = next(args for args in fake.commands() if args[0] == "create")
+    (written,) = list(resolvers.iterdir())
+    assert written.read_text() == "nameserver 10.0.0.2\nnameserver 10.0.0.3\noptions timeout:2 attempts:2\n"
+    assert written.stat().st_mode & 0o777 == 0o644
+    assert f"type=bind,source={written},target=/etc/resolv.conf,readonly" in create
+    assert "--dns" not in create
+    before = written.stat().st_mtime_ns
+    await instance.create_generation(make_attempt("create"), selected)   # the same list reuses the file
+    assert [p.name for p in resolvers.iterdir()] == [written.name] and written.stat().st_mtime_ns == before
+
+
+async def test_create_generation_refuses_dns_without_a_resolver_directory(backend):
+    attach(backend, _create_handler(exact_id()))
+    with pytest.raises(SandboxError, match="resolver directory"):
+        await backend.create_generation(make_attempt("create"), policy(dns=["10.0.0.2"]))
+
+
 async def test_create_generation_names_a_missing_intended_name_from_the_generation_token(backend):
     container = exact_id()
     attempt = make_attempt("create")

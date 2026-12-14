@@ -147,6 +147,19 @@ async def test_established_mounts_stay_immutable_on_an_idle_profile(api, tmp_pat
     assert refused.status_code == 400 and "mounts" in refused.json()["error"]["message"]
 
 
+async def test_dns_needs_a_resolver_directory_and_can_be_added_to_a_profile_with_mounts(api, tmp_path):
+    owner, _, _ = api
+    source = profile_mount_root(str(tmp_path / "mounts"), "p1") + "/data"
+    mounted = {**SANDBOX, "mounts": [{"source": source, "target": "/data"}]}
+    assert (await owner.put("/v1/profiles/p1", json={**PROFILE, "sandbox": mounted})).status_code == 200
+    with_dns = {**mounted, "dns": ["10.0.0.2"]}
+    refused = await owner.put("/v1/profiles/p1", json={**PROFILE, "sandbox": with_dns})
+    assert refused.status_code == 400 and "resolver directory" in refused.json()["error"]["message"]
+    owner._transport.app.state.keel.sandbox_resolver_dir = str(tmp_path / "resolvers")
+    accepted = await owner.put("/v1/profiles/p1", json={**PROFILE, "sandbox": with_dns})
+    assert accepted.status_code == 200 and accepted.json()["sandbox"]["dns"] == ["10.0.0.2"]
+
+
 async def test_an_unresolved_current_operation_makes_a_policy_change_busy(api):
     owner, _, store = api
     await owner.put("/v1/profiles/p1", json=PROFILE)
