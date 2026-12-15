@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-15
+
+A sandbox inventory fix, on top of 0.9.0. No schema change.
+
 ### Fixed
 - An instance that found a stray container labelled for a profile pinned to another Docker daemon blocked that
   profile's row. Instances of that daemon then proved the stray absent on their own daemon, cleared the block, and
