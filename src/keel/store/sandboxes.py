@@ -1705,6 +1705,12 @@ class SandboxStoreMixin:
         # targets that ID, so a label disagreement cannot redirect it, and an in-flight command must stay
         # cancellable. A row without a verified current target is blocked outright.
         current = await self._lock_sandbox(key, self._lock_suffix())
+        if current is not None and current["daemon_id"] != key.daemon_id:
+            # The observation was keyed by its own daemon (no recorded ID names it) and the profile is pinned to
+            # another one. Writing here would block that daemon's generation on evidence its instances cannot
+            # inspect: they would "prove" the stray absent on their own daemon and clear it, and the two would
+            # flip the row forever. Report it and leave the row alone; the stray is never removed either.
+            return RecoveryAction(key, "blocked", container_id=observation.container_id, reason=reason)
         verified_current = (current is not None and current["container_id"] is not None
                             and current["daemon_id"] == observation.daemon_id
                             and current["state"] in ("ready", "draining"))

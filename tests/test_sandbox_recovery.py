@@ -673,6 +673,35 @@ async def test_an_unknown_container_on_an_unpublished_profile_blocks_until_prove
     assert claim is not None and (await store.get_usage(claim.use.usage_id)).state == "preparing"
 
 
+async def test_a_stray_container_on_another_daemon_never_blocks_a_profile_pinned_elsewhere(recovery):
+    # Two instances share the database and deployment but drive different daemons. A stray container labelled for
+    # a profile on the second daemon says nothing about the generation published on the first: the second
+    # instance reports it but must not block that profile's row, or the first instance would later "prove" the
+    # stray absent on its own daemon and clear the block, and the two would flip it forever.
+    coordinator, backend, store, _ = recovery
+    claim = await make_claim(store, "valid")
+    bound = await coordinator.prepare(claim.use)
+    other = FakeDocker(daemon_id="daemon-2")
+    stray = "f" * 64
+    labels = (("keel.deployment", "dep"), ("keel.managed", "1"), ("keel.policy", "0" * 16), ("keel.profile", "p1"))
+    other._created[stray] = ("keel-sbx-stray", labels, "0" * 16)
+    other.running_ids.add(stray)
+    peer = SandboxCoordinator(store, other, deployment="dep", owner="w2", lease_seconds=30,
+                              idle_seconds=10, reap_seconds=1)
+
+    report = await peer.reconcile_once()
+
+    assert "sandbox_daemon_mismatch" in report.diagnostics
+    assert other.removed_ids == [] and backend.removed_ids == []
+    row = await store.db.fetchrow("SELECT * FROM sandboxes WHERE profile_id = 'p1'")
+    assert (row["daemon_id"], row["state"], row["error_code"], row["error_message"]) == (
+        "daemon-1", "ready", None, None)
+    ticket = await store.begin_exec(bound, "still-valid")
+    assert ticket.binding.container_id == bound.name
+    await coordinator.reconcile_once()
+    assert stray not in backend.inspections
+
+
 async def test_an_unpublished_block_stays_when_the_absence_is_not_authoritative(recovery):
     coordinator, backend, store, _ = recovery
     await seed_profile(store, "p1")
