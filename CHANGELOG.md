@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- An instance that found a stray container labelled for a profile pinned to another Docker daemon blocked that
+  profile's row. Instances of that daemon then proved the stray absent on their own daemon, cleared the block, and
+  the two flipped the profile between blocked and ready. The stray is now reported as `sandbox_daemon_mismatch`
+  without touching a row that names another daemon.
+
 ## [0.9.0] - 2026-12-14
 
 Name servers for a sandbox, on top of 0.8.1. No schema change.

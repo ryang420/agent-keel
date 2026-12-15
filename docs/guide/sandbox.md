@@ -177,7 +177,9 @@ container itself clears when that container is verified matching again; a confli
 clears when that exact ID is proven absent on the same daemon. A generation still draining for another reason
 keeps draining when its conflict evidence clears. A daemon identity change is not resolved by inventory: it
 requires restoring the recorded daemon configuration, and a new daemon never proves that the previous daemon's
-containers are absent. Recovery reports count
+containers are absent. A container labelled for a profile whose record names another daemon is reported
+(`sandbox_daemon_mismatch`) and left alone: it neither blocks that profile nor is removed, because only that
+daemon's instances can inspect the profile's generation. Recovery reports count
 unresolved create tombstones and their oldest age, with bounded diagnostic codes.
 
 ## The Docker socket
